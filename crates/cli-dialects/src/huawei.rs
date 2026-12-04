@@ -176,7 +176,20 @@ fn display_branch() -> CNode {
     CNode::lit("display", "Display information")
         .kid(
             CNode::lit("current-configuration", "Current configuration")
-                .run(cmd::show_running_config),
+                .run(cmd::show_running_config)
+                // 官方格式：display current-configuration [ configuration [ configuration-type
+                // [ configuration-instance ] ] | interface [ interface-type [ interface-number ] ]
+                // | all | inactive ]（官方为两段式 interface <type> [<number>]）。本项目只支持
+                // 单词形式 `interface <name>`（如 g0/0/1），尚未经设备验证。
+                .kid(
+                    CNode::lit("interface", "Interface configuration")
+                        .kid(CNode::param(
+                            ParamKind::IfName,
+                            "if",
+                            "e.g. GigabitEthernet0/0/1",
+                        ))
+                        .run(cmd::show_running_config_if),
+                ),
         )
         .kid(
             CNode::lit("ip", "IP information")

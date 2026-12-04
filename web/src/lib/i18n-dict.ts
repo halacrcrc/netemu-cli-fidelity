@@ -90,6 +90,7 @@ const zh: Record<string, string> = {
 
   'term.welcome': '网工模拟器（M0）\r\n双击左侧画布设备可打开更多终端。输入 ? 查看命令，Tab 补全。\r\n',
   'term.empty': '双击画布上的设备打开终端',
+  'term.resize': '上下拖动调整终端高度（双击恢复默认）',
 
   'quiz.practice': '练习',
   'quiz.stats': '统计',
@@ -129,8 +130,10 @@ const zh: Record<string, string> = {
   'course.platform': '平台级结果',
   'course.pureRead': '不创建设备、不推进协议',
   'course.evidence': '证据',
+  'course.output': '输出',
   'course.status': '状态',
   'course.support.full': '完整支持',
+  'course.support.capabilityOnly': '能力已确认 / 输出待验证',
   'course.support.recognized': '仅识别 / 未模拟',
   'course.support.unsupported': '当前 Profile 不支持',
   'course.support.invalid': '命令错误',
@@ -252,6 +255,7 @@ const en: Record<string, string> = {
 
   'term.welcome': 'NetSim (M0)\r\nDouble-click a device on the canvas to open more terminals. Type ? for commands, Tab to complete.\r\n',
   'term.empty': 'Double-click a device on the canvas to open a terminal',
+  'term.resize': 'Drag up/down to resize the terminal (double-click to reset)',
 
   'quiz.practice': 'Practice',
   'quiz.stats': 'Stats',
@@ -291,8 +295,10 @@ const en: Record<string, string> = {
   'course.platform': 'platform-level result',
   'course.pureRead': 'no hidden device, no protocol advance',
   'course.evidence': 'evidence',
+  'course.output': 'output',
   'course.status': 'status',
   'course.support.full': 'full support',
+  'course.support.capabilityOnly': 'capability confirmed / output pending',
   'course.support.recognized': 'recognized only / not simulated',
   'course.support.unsupported': 'unsupported by this Profile',
   'course.support.invalid': 'invalid command',

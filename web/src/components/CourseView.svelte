@@ -71,6 +71,7 @@
         status: 'InvalidCommand',
         support: 'invalid-command',
         evidence: 'Unverified',
+        output: '-',
         specId: '',
       };
     }
@@ -86,6 +87,8 @@
     switch (r.support) {
       case 'full-support':
         return 'course.support.full';
+      case 'capability-only':
+        return 'course.support.capabilityOnly';
       case 'recognized-only':
         return 'course.support.recognized';
       case 'unsupported-by-device':
@@ -101,6 +104,9 @@
     switch (r.support) {
       case 'full-support':
         return '✓';
+      case 'capability-only':
+        // 能力已确认、输出格式待验证：半勾，不冒充完整支持
+        return '✓*';
       case 'recognized-only':
         return '◐';
       case 'unsupported-by-device':
@@ -199,7 +205,9 @@
                           </div>
                           <div class="cmd">{row[v.id]}</div>
                           <div class="meta">
-                            {t('course.evidence')}: {r.evidence}{r.specId ? ` · ${r.specId}` : ''}
+                            {t('course.evidence')}: {r.evidence}{r.output && r.output !== '-'
+                              ? ` · ${t('course.output')} ${r.output}`
+                              : ''}{r.specId ? ` · ${r.specId}` : ''}
                           </div>
                           <div class="meta detail">{r.detail}</div>
                         </td>

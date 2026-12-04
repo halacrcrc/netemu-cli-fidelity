@@ -5145,6 +5145,51 @@ pub mod cmd {
         Ok(config_render::render(&d, c.dialect))
     }
 
+    /// `display current-configuration interface <name>`（VRP）。
+    ///
+    /// 官方格式为 `display current-configuration [ configuration [ configuration-type
+    /// [ configuration-instance ] ] | interface [ interface-type [ interface-number ] ]
+    /// | all | inactive ]`：官方是两段式写法 `interface <interface-type> [<interface-number>]`。
+    /// 本项目只支持单词形式 `interface <name>`（如 `g0/0/1`），尚未经设备验证；不支持裸
+    /// `interface` 或 type+number 两段。
+    /// 输出复用同一 `config_render` 结果按接口块裁剪，**不新建第二套渲染**；
+    /// 物理口与 SVI 按 `IfRef` 生成头行，聚合口因全量视图尚未渲染而返回空；
+    /// 名字解析不到（含不存在接口）时返回空，不编造厂商报错文本。
+    pub fn show_running_config_if(c: &mut Ctx) -> Result<String, CliError> {
+        let full = show_running_config(c)?;
+        let want = c.word("if");
+        let kind = c.device_kind();
+        let dialect = c.dialect;
+        let Some(ifref) = crate::ifname::resolve_if(dialect, kind, &want) else {
+            return Ok(String::new());
+        };
+        let name = match ifref {
+            crate::ifname::IfRef::Physical(idx) => crate::ifname::canonical(dialect, kind, idx),
+            crate::ifname::IfRef::Svi(vlan) => crate::ifname::svi_canonical(dialect, vlan),
+            // 聚合口（Eth-Trunk / Bridge-Aggregation 等）的配置块在全量视图中尚未渲染，
+            // 无块可裁，保持返回空（全量视图的既有缺口，不在本包补渲染）。
+            crate::ifname::IfRef::Lag(_) => return Ok(String::new()),
+        };
+        let header = format!("interface {name}");
+        let lines: Vec<&str> = full.lines().collect();
+        let Some(start) = lines.iter().position(|l| l.trim_end() == header) else {
+            return Ok(String::new());
+        };
+        let mut end = start + 1;
+        while end < lines.len() {
+            let t = lines[end].trim();
+            if t == "quit" {
+                end += 1;
+                break;
+            }
+            if lines[end].trim_end().starts_with("interface ") {
+                break;
+            }
+            end += 1;
+        }
+        Ok(lines[start..end].join("\n"))
+    }
+
     pub fn show_route(c: &mut Ctx) -> Result<String, CliError> {
         if !matches!(
             c.device_kind(),
@@ -5257,6 +5302,7 @@ fn invalid_inspection(detail: &str) -> Inspection {
         status: CommandStatus::InvalidCommand,
         support: cli_engine::spec::SupportLabel::InvalidCommand,
         evidence: EvidenceLevel::Unverified.label(),
+        output: "-",
         spec_id: String::new(),
     }
 }
@@ -5366,6 +5412,7 @@ pub fn exec_line_result(
         capability,
         semantics: spec.semantics,
         evidence: spec.evidence,
+        output: spec.output,
     });
 
     match verdict.status {
@@ -5410,6 +5457,14 @@ pub fn exec_line_result(
                     if !spec.evidence.can_decide_capability() {
                         notices.push(
                             "[netemu] 平台能力或输出证据不足：行为待验证，不得标为完整支持".into(),
+                        );
+                    } else if spec
+                        .output
+                        .is_some_and(|o| !o.can_decide_capability())
+                    {
+                        // 双维度：能力有据、输出格式无据 → 单独提示输出维度，不否定命令能力。
+                        notices.push(
+                            "[netemu] 命令能力已确认；输出格式证据不足，不宣称与真机逐字一致".into(),
                         );
                     }
                     let mut result = CommandResult::executed(out, changed);
@@ -5631,6 +5686,7 @@ fn inspect_parsed(
             status: CommandStatus::Executed,
             support: cli_engine::spec::SupportLabel::PendingVerification,
             evidence: EvidenceLevel::Unverified.label(),
+            output: "-",
             spec_id: id,
         };
     };
@@ -5646,6 +5702,7 @@ fn inspect_parsed(
         capability,
         semantics: spec.semantics,
         evidence: spec.evidence,
+        output: spec.output,
     });
     if platform_level {
         result.detail = format!("平台级结果（无设备实例）：{}", result.detail);

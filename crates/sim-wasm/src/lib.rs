@@ -81,6 +81,7 @@ fn inspection_json(i: &cli_engine::spec::Inspection) -> String {
         "status": i.status.label(),
         "support": i.support.label(),
         "evidence": i.evidence,
+        "output": i.output,
         "specId": i.spec_id,
     })
     .to_string()

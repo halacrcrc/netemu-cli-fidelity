@@ -830,6 +830,265 @@ fn vrp_context_help_user_and_system_views_from_cnode() {
     assert_eq!(state_fingerprint(&eng), cfg_before, "帮助不得改变配置");
 }
 
+/// VRP 配置视图：`display current-configuration interface <name>`（官方格式的单参形式）
+/// 只裁剪目标接口块；同时核对证据升级后 VRP 配置视图不再附「待验证」提示，IOS 仍附。
+#[test]
+fn vrp_config_view_interface_filter_and_documented_evidence() {
+    let mut net = Net::new();
+    let sw = net.add_device("R1".into(), DeviceKind::Router, Dialect::Vrp);
+    let mut eng = Engine::new(net);
+    let mut s = Session::default();
+
+    // 先给 g0/0/0 配一个地址，确保块内有可断言内容（VRP 路由器口默认为三层口）。
+    for line in [
+        "system-view",
+        "interface GigabitEthernet0/0/0",
+        "ip address 10.1.1.1 24",
+        "quit",
+    ] {
+        ok(&exec_and_run_result(&mut eng, &mut s, sw, line), line);
+    }
+
+    let before = state_fingerprint(&eng);
+
+    // 全量视图：能力维度有官方正文 → 不得再报「平台能力待验证」；
+    // 输出维度仍是子集 → 单独提示输出格式证据不足。
+    let full = exec_line_result(&mut eng, &mut s, sw, "display current-configuration");
+    assert_eq!(full.status, CommandStatus::Executed);
+    assert!(
+        full.simulator_notices
+            .iter()
+            .any(|n| n.contains("输出格式证据不足")),
+        "能力已证、输出未证时必须单独提示输出维度: {:?}",
+        full.simulator_notices
+    );
+    assert!(
+        !full
+            .simulator_notices
+            .iter()
+            .any(|n| n.contains("平台能力或输出证据不足")),
+        "能力证据已充分，不得再报平台待验证: {:?}",
+        full.simulator_notices
+    );
+
+    // 结构化检查：能力证据 DocumentationOnly、输出证据 Unverified → capability-only。
+    let insp = inspect_command(
+        profile_mod::VRP_ROUTER_PROFILE,
+        Mode::Exec,
+        "display current-configuration",
+    );
+    assert_eq!(insp.support, SupportLabel::CapabilityOnly, "{insp:?}");
+    assert_eq!(insp.evidence, "DocumentationOnly");
+    assert_eq!(insp.output, "Unverified");
+    assert!(!insp.passed, "输出未验证不得标为完整支持");
+    assert!(insp.detail.contains("输出格式证据不足"), "{}", insp.detail);
+    assert!(full
+        .device_output
+        .contains("interface GigabitEthernet0/0/0"));
+    assert!(full
+        .device_output
+        .contains("interface GigabitEthernet0/0/1"));
+
+    // 单接口视图：缩写与全名等价，且只含目标接口块。
+    let short = exec_line_result(
+        &mut eng,
+        &mut s,
+        sw,
+        "display current-configuration interface g0/0/0",
+    );
+    assert_eq!(
+        short.status,
+        CommandStatus::Executed,
+        "{}",
+        short.device_output
+    );
+    assert!(
+        short
+            .device_output
+            .contains("interface GigabitEthernet0/0/0"),
+        "应包含目标接口块: {}",
+        short.device_output
+    );
+    assert!(
+        short.device_output.contains("ip address 10.1.1.1 24"),
+        "应包含接口下的地址行: {}",
+        short.device_output
+    );
+    assert!(
+        !short
+            .device_output
+            .contains("interface GigabitEthernet0/0/1"),
+        "不得包含其它接口块: {}",
+        short.device_output
+    );
+    let long = exec_line_result(
+        &mut eng,
+        &mut s,
+        sw,
+        "display current-configuration interface GigabitEthernet0/0/0",
+    );
+    assert_eq!(long.device_output, short.device_output, "缩写与全名应等价");
+    assert!(!short.state_changed, "查询不得改状态");
+    assert_eq!(state_fingerprint(&eng), before);
+
+    // 不存在的接口名：不编造厂商报错文本，返回空输出（记录为已知边界，见实施记录）。
+    let bad = exec_line_result(
+        &mut eng,
+        &mut s,
+        sw,
+        "display current-configuration interface g9/9/9",
+    );
+    assert_eq!(bad.status, CommandStatus::Executed, "{}", bad.device_output);
+    assert!(
+        bad.device_output.is_empty(),
+        "不存在接口不得输出任何配置块: {}",
+        bad.device_output
+    );
+    assert!(
+        !bad.device_output.contains("Error"),
+        "不得伪造厂商报错文本: {}",
+        bad.device_output
+    );
+
+    // IOS 侧保持原状：show running-config 仍是待验证（E4b，未取得逐字输出证据）。
+    let mut inet = Net::new();
+    let r = inet.add_device("R1".into(), DeviceKind::Router, Dialect::Ios);
+    let mut ieng = Engine::new(inet);
+    let mut is = Session::default();
+    exec_and_run_result(&mut ieng, &mut is, r, "enable");
+    let ios = exec_line_result(&mut ieng, &mut is, r, "show running-config");
+    assert_eq!(ios.status, CommandStatus::Executed);
+    assert!(
+        ios.simulator_notices.iter().any(|n| n.contains("待验证")),
+        "IOS 配置视图仍应提示待验证: {:?}",
+        ios.simulator_notices
+    );
+}
+
+/// VRP 三层交换机 SVI 过滤：`display current-configuration interface Vlanif10`
+/// 必须是全量视图中该 SVI 块的逐行子集（含地址与 `quit`），小写等价，不存在接口返回空。
+#[test]
+fn vrp_config_view_interface_filter_covers_svi() {
+    let mut net = Net::new();
+    let sw = net.add_device("SW1".into(), DeviceKind::Switch, Dialect::Vrp);
+    let mut eng = Engine::new(net);
+    let mut s = Session::default();
+
+    // 真实 VRP 交换机配置：VLAN 10 + SVI 三层地址。
+    for line in [
+        "system-view",
+        "vlan batch 10",
+        "interface Vlanif10",
+        "ip address 192.168.10.1 24",
+        "quit",
+    ] {
+        ok(&exec_and_run_result(&mut eng, &mut s, sw, line), line);
+    }
+
+    let before = state_fingerprint(&eng);
+
+    let full = exec_line_result(&mut eng, &mut s, sw, "display current-configuration");
+    assert_eq!(
+        full.status,
+        CommandStatus::Executed,
+        "{}",
+        full.device_output
+    );
+    assert!(
+        full.device_output.contains("interface Vlanif10"),
+        "全量视图应含 SVI 块: {}",
+        full.device_output
+    );
+
+    // 从全量输出中截出该 SVI 块（头行到第一个 `quit`，含 quit）作为比较基线。
+    let full_lines: Vec<&str> = full.device_output.lines().collect();
+    let start = full_lines
+        .iter()
+        .position(|l| l.trim_end() == "interface Vlanif10")
+        .expect("全量视图应有 interface Vlanif10 头行");
+    let mut end = start + 1;
+    while end < full_lines.len() {
+        if full_lines[end].trim() == "quit" {
+            end += 1;
+            break;
+        }
+        if full_lines[end].trim_end().starts_with("interface ") {
+            break;
+        }
+        end += 1;
+    }
+    let block = full_lines[start..end].join("\n");
+    assert!(
+        block.contains(" ip address 192.168.10.1 24"),
+        "SVI 块应含地址行: {block}"
+    );
+    assert!(
+        block.trim_end().ends_with("quit"),
+        "SVI 块应以 quit 结尾: {block}"
+    );
+
+    let filtered = exec_line_result(
+        &mut eng,
+        &mut s,
+        sw,
+        "display current-configuration interface Vlanif10",
+    );
+    assert_eq!(
+        filtered.status,
+        CommandStatus::Executed,
+        "{}",
+        filtered.device_output
+    );
+    assert_eq!(
+        filtered.device_output, block,
+        "SVI 过滤输出必须与全量视图中的该块逐行相同"
+    );
+    assert!(
+        !filtered.device_output.contains("interface GigabitEthernet"),
+        "SVI 过滤不得混入物理口块: {}",
+        filtered.device_output
+    );
+
+    let lower = exec_line_result(
+        &mut eng,
+        &mut s,
+        sw,
+        "display current-configuration interface vlanif10",
+    );
+    assert_eq!(
+        lower.device_output, filtered.device_output,
+        "接口名大小写不应改变输出"
+    );
+
+    let missing = exec_line_result(
+        &mut eng,
+        &mut s,
+        sw,
+        "display current-configuration interface Vlanif999",
+    );
+    assert_eq!(
+        missing.status,
+        CommandStatus::Executed,
+        "{}",
+        missing.device_output
+    );
+    assert!(
+        missing.device_output.is_empty(),
+        "不存在的 SVI 不得输出任何块: {}",
+        missing.device_output
+    );
+    assert!(
+        !missing.device_output.contains("Error"),
+        "不得伪造厂商报错文本: {}",
+        missing.device_output
+    );
+
+    assert!(!filtered.state_changed, "查询不得改状态");
+    assert!(!lower.state_changed, "查询不得改状态");
+    assert!(!missing.state_changed, "查询不得改状态");
+    assert_eq!(state_fingerprint(&eng), before, "过滤前后状态指纹不变");
+}
+
 // =====================================================================
 // H5：VRP ACL / Route-Policy / BGP 引入策略
 // =====================================================================

@@ -27,7 +27,11 @@ pub struct SpecRow {
     pub effect: Effect,
     pub capability: Option<Capability>,
     pub semantics: SemanticSupport,
+    /// 能力证据（语法/模式/平台语义）。
     pub evidence: EvidenceLevel,
+    /// 输出证据（渲染格式与真机逐字一致性的依据）。
+    /// `None` = 未单独声明：沿用能力口径，不额外宣称、也不额外告警。
+    pub output: Option<EvidenceLevel>,
     pub contract: &'static str,
     pub references: &'static [&'static str],
     /// 是否属于已承诺流程（C1/C2/C3/C4/C5/C6a/C7/C8/H0/H1/H2/H3/H6）的严格门禁。
@@ -49,6 +53,15 @@ impl SpecKey for SpecRow {
 const CISCO_CFG: &str = "Cisco IOS XE 17.x 配置指南（文档基线，逐字输出待验证）";
 const VRP_CFG: &str = "Huawei 通用 VRP 文档基线（DocumentationOnly，未经 eNSP 校准）";
 const ADR_D12: &str = "docs/adr/0001-core-decisions.md D12 配置视图同源渲染";
+
+/// 华为官方命令参考正文（2026-11-20 全文核验）：`display current-configuration`。
+/// 文档：CX110 and CX31x Series Switch Modules V100R001C00 Configuration Guide - Command
+/// Reference（doc id EDOC1000053358 / YEF0907R）。正文给出的命令格式包含
+/// `interface [ interface-type [ interface-number ] ]`，命令视图为「全部视图」，
+/// 并给出 `#` 分隔、`return` 结尾的示例输出。
+/// 边界：本文档证明**命令功能、格式、视图与语义**；本项目输出仍是字段级子集
+/// （无 `#` 分隔符、无版本头、无 `sysname` 段），不宣称逐字一致。
+const HUAWEI_CFG_VIEW_DOC: &str = "Huawei《display current-configuration》命令参考（CX110/CX31x V100R001C00 CLI Reference, EDOC1000053358/YEF0907R，2026-11-20 全文核验）https://support.huawei.cn/hedex/api/pages/EDOC1000053358/YEF0907R/26/resources/en-us_cliref_0133017920.html";
 
 /// 已确认 IOS/VRP 命令语义，但厂商逐字输出缺少官方正文/设备样本 → 待验证。
 const PENDING_OUTPUT: EvidenceLevel = EvidenceLevel::Unverified;
@@ -96,6 +109,28 @@ macro_rules! row {
             capability: $cap,
             semantics: $sem,
             evidence: $ev,
+            // 未单独声明输出证据：沿用能力口径（不额外宣称、不额外告警）。
+            output: None,
+            contract: $contract,
+            references: $refs,
+            strict: $strict,
+        }
+    };
+}
+
+/// 双维度简写：能力证据与输出证据分开登记。
+/// 用于"命令语义有正文支撑，但渲染输出仍是子集"的行（例如配置视图）。
+macro_rules! row_out {
+    ($d:expr, $id:expr, $shape:expr, $effect:expr, $cap:expr, $sem:expr, $ev:expr, $out:expr, $contract:expr, $refs:expr, $strict:expr) => {
+        SpecRow {
+            dialect: $d,
+            id: $id,
+            shape: $shape,
+            effect: $effect,
+            capability: $cap,
+            semantics: $sem,
+            evidence: $ev,
+            output: Some($out),
             contract: $contract,
             references: $refs,
             strict: $strict,
@@ -619,41 +654,86 @@ static ROWS: &[SpecRow] = &[
         &[VRP_CFG],
         true
     ),
-    row!(
+    row_out!(
         Dialect::Vrp,
         "exec/display/current-configuration",
         "lit:current-configuration|p[]",
         Effect::Query,
         Some(Capability::ConfigView),
         SemanticSupport::Implemented,
+        DOC,
         PENDING_OUTPUT,
-        "从 DevSummary 实时渲染接口与静态路由",
-        &[ADR_D12],
+        "能力：官方正文确认功能/格式/视图；输出：本机渲染为字段级子集（无 `#` 分隔与版本头）",
+        &[HUAWEI_CFG_VIEW_DOC, ADR_D12],
         true
     ),
-    row!(
+    row_out!(
         Dialect::Vrp,
         "config/display/current-configuration",
         "lit:current-configuration|p[]",
         Effect::Query,
         Some(Capability::ConfigView),
         SemanticSupport::Implemented,
+        DOC,
         PENDING_OUTPUT,
-        "从 DevSummary 实时渲染接口与静态路由",
-        &[ADR_D12],
+        "能力：官方正文确认功能/格式/视图；输出：本机渲染为字段级子集（无 `#` 分隔与版本头）",
+        &[HUAWEI_CFG_VIEW_DOC, ADR_D12],
         true
     ),
-    row!(
+    row_out!(
         Dialect::Vrp,
         "if/display/current-configuration",
         "lit:current-configuration|p[]",
         Effect::Query,
         Some(Capability::ConfigView),
         SemanticSupport::Implemented,
+        DOC,
         PENDING_OUTPUT,
-        "从 DevSummary 实时渲染接口与静态路由",
-        &[ADR_D12],
+        "能力：官方正文确认功能/格式/视图；输出：本机渲染为字段级子集（无 `#` 分隔与版本头）",
+        &[HUAWEI_CFG_VIEW_DOC, ADR_D12],
         true
+    ),
+    // 官方格式为 `interface [ interface-type [ interface-number ] ]`（两段式）；
+    // 本项目只支持单词形式 `interface <name>`，尚未经设备验证，不声明裸 interface 与 type+number 两段。
+    // 聚合口（Eth-Trunk 等）块在全量视图中尚未渲染，过滤返回空（全量视图的既有缺口）。
+    row_out!(
+        Dialect::Vrp,
+        "exec/display/current-configuration/interface",
+        "lit:interface|p[0.if-name]",
+        Effect::Query,
+        Some(Capability::ConfigView),
+        SemanticSupport::Implemented,
+        DOC,
+        PENDING_OUTPUT,
+        "能力：官方为两段式 interface 参数，本项目只支持单词形式（待设备验证）；输出：同源渲染按块裁剪，聚合口块未渲染",
+        &[HUAWEI_CFG_VIEW_DOC, ADR_D12],
+        false
+    ),
+    row_out!(
+        Dialect::Vrp,
+        "config/display/current-configuration/interface",
+        "lit:interface|p[0.if-name]",
+        Effect::Query,
+        Some(Capability::ConfigView),
+        SemanticSupport::Implemented,
+        DOC,
+        PENDING_OUTPUT,
+        "能力：官方为两段式 interface 参数，本项目只支持单词形式（待设备验证）；输出：同源渲染按块裁剪，聚合口块未渲染",
+        &[HUAWEI_CFG_VIEW_DOC, ADR_D12],
+        false
+    ),
+    row_out!(
+        Dialect::Vrp,
+        "if/display/current-configuration/interface",
+        "lit:interface|p[0.if-name]",
+        Effect::Query,
+        Some(Capability::ConfigView),
+        SemanticSupport::Implemented,
+        DOC,
+        PENDING_OUTPUT,
+        "能力：官方为两段式 interface 参数，本项目只支持单词形式（待设备验证）；输出：同源渲染按块裁剪，聚合口块未渲染",
+        &[HUAWEI_CFG_VIEW_DOC, ADR_D12],
+        false
     ),
     // 平台已确认支持 save，但配置持久化语义未模拟 → NotSimulated，状态完全不变。
     row!(
@@ -4340,7 +4420,7 @@ static ROWS: &[SpecRow] = &[
         &[CW_ROUTE],
         true
     ),
-    row!(
+    row_out!(
         Dialect::Comware,
         "exec/display/current-configuration",
         "lit:current-configuration|p[]",
@@ -4348,6 +4428,7 @@ static ROWS: &[SpecRow] = &[
         Some(Capability::ConfigView),
         SemanticSupport::Implemented,
         DOC,
+        PENDING_OUTPUT,
         "E5/ADR D12: 从 DevSummary 实时渲染 Comware 原生配置，输出可重执行；逐字输出待验证",
         &[CW_CFG_VIEW, ADR_D12],
         true
@@ -4597,6 +4678,7 @@ pub struct CommandSpec {
     pub capability: Option<Capability>,
     pub semantics: SemanticSupport,
     pub evidence: EvidenceLevel,
+    pub output: Option<EvidenceLevel>,
     pub contract: &'static str,
     pub references: &'static [&'static str],
     pub strict: bool,
@@ -4615,6 +4697,7 @@ pub fn find(dialect: Dialect, id: &str) -> Option<CommandSpec> {
             capability: r.capability,
             semantics: r.semantics,
             evidence: r.evidence,
+            output: r.output,
             contract: r.contract,
             references: r.references,
             strict: r.strict,

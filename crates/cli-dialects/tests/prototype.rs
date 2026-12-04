@@ -568,6 +568,7 @@ fn evidence_insufficient_but_semantics_implemented_still_executes() {
         capability: CapabilityVerdict::Unknown,
         semantics: SemanticSupport::Implemented,
         evidence: EvidenceLevel::Unverified,
+        output: None,
     });
     assert_eq!(unknown.status, CommandStatus::Executed);
     assert_eq!(unknown.support, SupportLabel::PendingVerification);

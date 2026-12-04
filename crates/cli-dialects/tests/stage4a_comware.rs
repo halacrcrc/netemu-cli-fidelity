@@ -739,11 +739,6 @@ fn stage4a_profile_inspection_is_layered_pure_and_dual_channel() {
             Mode::Config,
             "ip route-static 192.168.2.0 24 10.0.0.2",
         ),
-        (
-            COMWARE_SWITCH_PROFILE,
-            Mode::Exec,
-            "display current-configuration",
-        ),
     ] {
         let i = inspect_command(profile, mode, line);
         assert_eq!(i.support.label(), "full-support", "{line} / {}", i.detail);
@@ -751,6 +746,18 @@ fn stage4a_profile_inspection_is_layered_pure_and_dual_channel() {
         assert!(i.passed);
         assert!(!i.spec_id.is_empty());
     }
+    // 双维度收紧：配置视图的**命令能力**有文档支撑，但渲染输出是子集（无 `#`/版本头），
+    // 逐字输出未验证 → capability-only，不再算"完整支持"（收紧，非放宽）。
+    let cfg = inspect_command(
+        COMWARE_SWITCH_PROFILE,
+        Mode::Exec,
+        "display current-configuration",
+    );
+    assert_eq!(cfg.support.label(), "capability-only", "{}", cfg.detail);
+    assert_eq!(cfg.status.label(), "Executed");
+    assert_eq!(cfg.evidence, "DocumentationOnly");
+    assert_eq!(cfg.output, "Unverified");
+    assert!(!cfg.passed, "输出未验证不得标为完整支持");
     // 真实但未模拟：仅识别，不得完整支持。
     let pf = inspect_command(
         COMWARE_ROUTER_PROFILE,

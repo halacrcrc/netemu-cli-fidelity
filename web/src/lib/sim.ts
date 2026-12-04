@@ -75,6 +75,8 @@ export interface InspectionResult {
   status: CommandStatus;
   support: string;
   evidence: string;
+  /** 输出证据维度（`-` 表示该规格未单独声明） */
+  output: string;
   specId: string;
 }
 

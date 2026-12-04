@@ -108,6 +108,9 @@ impl Effect {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SupportLabel {
     FullSupport,
+    /// 能力（语法/模式/平台语义）已确认，但**输出格式证据不足**：
+    /// 既不能标为完整支持，也不能等同于"平台待验证"。
+    CapabilityOnly,
     RecognizedOnly,
     UnsupportedByDevice,
     PendingVerification,
@@ -118,6 +121,7 @@ impl SupportLabel {
     pub fn label(self) -> &'static str {
         match self {
             SupportLabel::FullSupport => "full-support",
+            SupportLabel::CapabilityOnly => "capability-only",
             SupportLabel::RecognizedOnly => "recognized-only",
             SupportLabel::UnsupportedByDevice => "unsupported-by-device",
             SupportLabel::PendingVerification => "pending-verification",
@@ -129,12 +133,15 @@ impl SupportLabel {
 /// 被动命令检查的结构化结果（Profile 级 / 设备会话级共用）。
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Inspection {
-    /// 是否可标为"完整支持"；待验证与仅识别均为 false。
+    /// 是否可标为"完整支持"；待验证、仅识别与"能力已证/输出待证"均为 false。
     pub passed: bool,
     pub detail: String,
     pub status: CommandStatus,
     pub support: SupportLabel,
+    /// 能力（语法/模式/平台语义）证据等级标签。
     pub evidence: &'static str,
+    /// 输出（渲染格式）证据等级标签；`-` 表示该规格未单独声明输出证据。
+    pub output: &'static str,
     pub spec_id: String,
 }
 
@@ -146,7 +153,10 @@ pub struct JudgeInput<'a> {
     pub mode_ok: bool,
     pub capability: CapabilityVerdict,
     pub semantics: SemanticSupport,
+    /// 能力证据：决定"平台是否支持/能否宣称支持"。
     pub evidence: EvidenceLevel,
+    /// 输出证据：`None` = 未单独声明（沿用能力口径，不额外宣称、不额外告警）。
+    pub output: Option<EvidenceLevel>,
 }
 
 /// 主动实验判分与被动命令检查共享的**纯判断函数**。
@@ -159,8 +169,10 @@ pub fn judge(input: JudgeInput<'_>) -> Inspection {
         capability,
         semantics,
         evidence,
+        output,
     } = input;
     let ev = evidence.label();
+    let out = output.map(|o| o.label()).unwrap_or("-");
     let id = spec_id.to_string();
     if !parse_ok || !mode_ok {
         return Inspection {
@@ -169,6 +181,7 @@ pub fn judge(input: JudgeInput<'_>) -> Inspection {
             status: CommandStatus::InvalidCommand,
             support: SupportLabel::InvalidCommand,
             evidence: ev,
+            output: out,
             spec_id: id,
         };
     }
@@ -179,6 +192,7 @@ pub fn judge(input: JudgeInput<'_>) -> Inspection {
             status: CommandStatus::UnsupportedByDevice,
             support: SupportLabel::UnsupportedByDevice,
             evidence: ev,
+            output: out,
             spec_id: id,
         };
     }
@@ -199,6 +213,7 @@ pub fn judge(input: JudgeInput<'_>) -> Inspection {
             status: CommandStatus::NotSimulated,
             support,
             evidence: ev,
+            output: out,
             spec_id: id,
         };
     }
@@ -210,8 +225,24 @@ pub fn judge(input: JudgeInput<'_>) -> Inspection {
             status: CommandStatus::Executed,
             support: SupportLabel::PendingVerification,
             evidence: ev,
+            output: out,
             spec_id: id,
         };
+    }
+    // 双维度：能力（语法/模式/平台语义）已有证据，但输出格式证据不足时，
+    // 既不标 full-support，也不降级成"平台待验证"——单列 capability-only。
+    if let Some(o) = output {
+        if !o.can_decide_capability() {
+            return Inspection {
+                passed: false,
+                detail: "命令能力已确认；输出格式证据不足，不宣称与真机逐字一致".into(),
+                status: CommandStatus::Executed,
+                support: SupportLabel::CapabilityOnly,
+                evidence: ev,
+                output: out,
+                spec_id: id,
+            };
+        }
     }
     Inspection {
         passed: true,
@@ -219,6 +250,7 @@ pub fn judge(input: JudgeInput<'_>) -> Inspection {
         status: CommandStatus::Executed,
         support: SupportLabel::FullSupport,
         evidence: ev,
+        output: out,
         spec_id: id,
     }
 }
@@ -556,6 +588,7 @@ mod tests {
             capability: CapabilityVerdict::Supported,
             semantics: SemanticSupport::Implemented,
             evidence: EvidenceLevel::DocumentationOnly,
+            output: None,
         };
         assert_eq!(judge(base).status, CommandStatus::Executed);
         assert_eq!(judge(base).support, SupportLabel::FullSupport);
@@ -575,6 +608,26 @@ mod tests {
         assert_eq!(judge(pending).status, CommandStatus::Executed);
         assert_eq!(judge(pending).support, SupportLabel::PendingVerification);
         assert!(!judge(pending).passed);
+
+        // 双维度：能力证据充分、但输出证据不足 → capability-only（既非 full，也非平台待验证）
+        let out_pending = JudgeInput {
+            output: Some(EvidenceLevel::Unverified),
+            ..base
+        };
+        let judged_out = judge(out_pending);
+        assert_eq!(judged_out.status, CommandStatus::Executed);
+        assert_eq!(judged_out.support, SupportLabel::CapabilityOnly);
+        assert!(!judged_out.passed);
+        assert_eq!(judged_out.evidence, "DocumentationOnly");
+        assert_eq!(judged_out.output, "Unverified");
+
+        // 输出证据充分时不影响 full-support
+        let out_ok = JudgeInput {
+            output: Some(EvidenceLevel::DocumentationOnly),
+            ..base
+        };
+        assert_eq!(judge(out_ok).support, SupportLabel::FullSupport);
+        assert_eq!(judge(out_ok).output, "DocumentationOnly");
 
         let unknown_cap = JudgeInput {
             capability: CapabilityVerdict::Unknown,
